@@ -144,3 +144,4 @@ het <- merge(GT,
              suffixes=c(".GT", ".GQ"))
 
 saveRDS(het, het_file)
+
