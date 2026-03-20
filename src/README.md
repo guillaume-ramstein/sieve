@@ -1,7 +1,7 @@
 # Analyses of the SIEVE population
-* genotype_calling: scripts for aligning DNB-seq sequence reads to the reference genome BdistachyonBd21_3_537_v1.0.fa and calling SNPs in the SIEVE population
-* variant_scoring: scripts for scoring variants with SIFT, ESM, PlantCAD, and a2z. Scripts for scoring variants with PhytoExpr are available from https://figshare.com/articles/dataset/code_zip/24417076/1
-* mutant_analysis: scripts for:
+* **genotype_calling:** scripts for aligning DNB-seq sequence reads to the reference genome BdistachyonBd21_3_537_v1.0.fa and calling SNPs in the SIEVE population
+* **variant_scoring:** scripts for scoring variants with SIFT, ESM, PlantCAD, and a2z. Scripts for scoring variants with PhytoExpr are available from https://figshare.com/articles/dataset/code_zip/24417076/1
+* **mutant_analysis:** scripts for:
   1. formatting genotypic data
   2. QC and filtering lines
   3. making gene and variant annotations
