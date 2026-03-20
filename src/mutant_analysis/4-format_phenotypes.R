@@ -6,7 +6,7 @@
 #--------------------------------------------------------
 # Script parameters
 #--------------------------------------------------------
-setwd("C:/Users/au686885/OneDrive - Aarhus Universitet/Projects/SIEVE/Analyses/permutation_tests/data/phenotypes/")
+setwd("C:/Users/au686885/OneDrive - Aarhus Universitet/Projects/SIEVE/Analyses/WP0/DATA/phenotypes/")
 
 # Graphics
 output_file <- "phenotypes.rds"
@@ -156,7 +156,7 @@ rm(headings)
 #-----------------------------
 # Table
 #-----------------------------
-for (generation in c('M2','M3','M4'))
+for (generation in c('M3','M4'))
 {
   DF <- data.frame()
   tables <- c('1a','1b','2a','2b','3a','3b','4a','4b')
