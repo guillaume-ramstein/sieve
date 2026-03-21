@@ -33,7 +33,7 @@ output_dir <- "burden_tests/"
 dir.create(output_dir, showWarnings=FALSE)
 
 GRM_file <- paste0(output_dir, "GRM.rds")
-fits_file <- paste0(output_dir, "model_fits.rds")
+models_file <- paste0(output_dir, "model_fits.rds")
 results_file <- paste0(output_dir, "regression_results.rds")
 
 #--------------------------------------------------------
@@ -127,8 +127,8 @@ if (! file.exists(GRM_file)) {
 #--------------------------------------------------------
 # Burden tests
 #--------------------------------------------------------
-model_fits <- list()
 results <- data.frame()
+model_fits <- list()
 
 for (trait in traits) {
   
@@ -136,8 +136,7 @@ for (trait in traits) {
   DF.phenotype <- foreach(generation=c('M3','M4'), .combine=rbind) %do% {
     
     DF.table <- cbind(generation=generation,
-                      phenotypes[[paste('table', generation, sep=".")]][c(1, 2)])
-    DF.table <- DF.table[! duplicated(DF.table), ]
+                      phenotypes[[paste('table', generation, sep=".")]][, c("ID", "table")])
     
     merge(phenotypes[[paste(trait, generation, sep='.')]],
           DF.table,
@@ -161,23 +160,23 @@ for (trait in traits) {
   print(Sys.time())
   
   # Variables
-  X_list <- foreach(snp_type=setdiff(names(B), "total"), .combine=append) %do% {
-    foreach(effect=names(B[[snp_type]]), .combine=append) %do% {
-      foreach(vep=names(B[[snp_type]][[effect]]), .combine=append) %do% {
+  X_list <- list()
+  
+  for (snp_type in setdiff(names(B), "total")) {
+    for (effect in names(B[[snp_type]])) {
+      for (vep in names(B[[snp_type]][[effect]])) {
         
         permutations <- intersect(as.character(0:n_perm),
                                   names(B[[snp_type]][[effect]][[vep]]))
         
-        foreach(permutation=permutations, .combine=append) %do% {
-          foreach(quantile=names(B[[snp_type]][[effect]][[vep]][[permutation]]), .combine=append) %do% {
+        for (permutation in permutations) {
+          for (quantile in names(B[[snp_type]][[effect]][[vep]][[permutation]])) {
             
             DF.quantile <- B[[snp_type]][[effect]][[vep]][[permutation]][[quantile]]
             
-            out <- list(DF.quantile[match(DF.phenotype$id, DF.quantile$id), c("homs", "hets")])
+            list_name <- paste(snp_type, effect, vep, permutation, quantile, sep=":")
             
-            names(out) <- paste(snp_type, effect, vep, permutation, quantile, sep=":")
-            
-            return(out)
+            X_list[[list_name]] <- DF.quantile[match(DF.phenotype$id, DF.quantile$id), c("homs", "hets")]
             
           }
         }
@@ -208,6 +207,7 @@ for (trait in traits) {
   
   stopifnot(all(sub("^id", "", colnames(Z_list[[1]])) == rownames(G)))
   
+  # Model fitting
   fit_null <- MMEst(Y=y,
                     Cofactor=Cofactor,
                     VarList=VarList,
@@ -215,8 +215,6 @@ for (trait in traits) {
                     CritVar=1e-5,
                     CritLogLik=1e-5,
                     MaxIter=500)
-  
-  model_fits[[trait]] <- fit_null
   
   fit <- MMEst(Y=y,
                X=X_list,
@@ -228,9 +226,10 @@ for (trait in traits) {
                CritLogLik=1e-5,
                MaxIter=500)
   
-  model_fits[[trait]] <- append(model_fits[[trait]], fit)
+  model_fits[[trait]] <- fit_null
   
-  foreach(fit_name=names(fit), .combine=rbind) %do% {
+  # Statistical tests
+  trait_results <- foreach(fit_name=names(fit), .combine=rbind) %do% {
     
     params <- strsplit(fit_name, ":")[[1]]
     snp_type <- params[1]
@@ -244,6 +243,9 @@ for (trait in traits) {
                 by="id")
     
     N <- c(sum(DF$homs), sum(DF$hets))
+    
+    # Output
+    out <- NULL
     
     if (all(N > 50)) {
       
@@ -276,15 +278,21 @@ for (trait in traits) {
           N=N
         )
         
-        results <- rbind(results, out)
-        
       }
       
     }
     
+    out
+    
   }
   
-  rm(fit_null, fit)
+  # Bind to results
+  if(!is.null(trait_results)) {
+    results <- rbind(results, trait_results) 
+  }
+  
+  # Delete heavy objects
+  rm(fit_null, fit, X_list)
   gc()
   
 }
@@ -297,5 +305,5 @@ results <- dplyr::mutate(results,
 rownames(results) <- NULL
 
 # Output
-saveRDS(model_fits, fits_file)
+saveRDS(model_fits, models_file)
 saveRDS(results, results_file)

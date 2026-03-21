@@ -1,12 +1,18 @@
 # Phenotypes
 # Objective: Process phenotypic measurements
-# Created by: Guillaume Ramstein (ramstein@qgg.au.dk)
+# Created by: Guillaume Ramstein (ramstein@qgg.au.dk), Camous Moslemi (camous@clin.au.dk)
 # Created on: 7/19/2024
 
 #--------------------------------------------------------
 # Script parameters
 #--------------------------------------------------------
 setwd("C:/Users/au686885/OneDrive - Aarhus Universitet/Projects/SIEVE/Analyses/WP0/DATA/phenotypes/")
+
+# Layout
+layout_dir <- "layout/"
+
+generations <- c("M3", "M4")
+tables <- c("1a","1b","2a","2b","3a","3b","4a","4b")
 
 # Graphics
 output_file <- "phenotypes.rds"
@@ -15,6 +21,8 @@ output_file <- "phenotypes.rds"
 # Functions
 #-------------------------------------------------
 library(tidyverse)
+library(openxlsx)
+library(foreach)
 
 #-------------------------------------------------
 # Data
@@ -24,36 +32,28 @@ datasets <- list()
 #-----------------------------
 # Germinations
 #-----------------------------
-
-for (generation in c('M3','M4'))
-{
+for (generation in generations) {
   
-  raw.germination <- read.table(paste0(generation,'.tsv'),
+  raw <- read.table(paste0(generation,"_germination_heading.tsv"),
                                 header=TRUE,
-                                sep='\t',
+                                sep="\t",
                                 fill=TRUE,
-                                stringsAsFactors=FALSE)
+                                stringsAsFactors=FALSE) %>%
+    dplyr::select(ID, germination, notes)
   
-  raw.germination <- raw.germination[, c("ID", "germination", "notes")]
-  
-  germinations <- data.frame()
-  
-  for (index in 1:nrow(raw.germination))
-  {
+  DF <- foreach(index=1:nrow(raw), .combine=rbind) %do% {
     
-    items <- strsplit(raw.germination$notes[index], split=' ')[[1]]
+    items <- strsplit(raw$notes[index], split=" ")[[1]]
     albino <- 0
     faulty <- 0
     
-    if (length(items) > 0)
-    {
+    if (length(items) > 0) {
       
       faulty <- sum(na.omit(as.integer(items[1:length(items)])))
       value <- NA
       values <- as.integer(items[1:length(items)])
       
-      for (index2 in 1:length(items) )
-      {
+      for (index2 in 1:length(items) ) {
         
         if (!is.na(values[index2])) {
           
@@ -61,111 +61,79 @@ for (generation in c('M3','M4'))
           
         } else {
           
-          if (length(grep('albino', items[index2])) > 0) {
+          if (length(grep("albino", items[index2])) > 0) {
             
             albino <- value
             
           }
-            
           
         }
-          
+        
       }
+      
+    }
     
-      }
+    data.frame("ID"=raw$ID[index],
+               "germinations"=as.integer(raw$germination[index]),
+               "faulty"=faulty,
+               "albino"=albino,
+               stringsAsFactors=FALSE)
     
-    germinations <- rbind(germinations,
-                          data.frame('ID'=raw.germination$ID[index],
-                                     'germinations'=as.integer(raw.germination$germination[index])-albino,
-                                     'faulty'=faulty,
-                                     'albino'=albino,
-                                     stringsAsFactors=FALSE))
-  
   }
   
-  germinations <- list(germinations)
-  names(germinations) <- paste('germinations', generation, sep='.')
-  
-  datasets <- c(datasets, germinations)
-  
-  rm(raw.germination, germinations)
+  datasets[[paste("germinations", generation, sep=".")]] <- DF
   
 }
-
-#-----------------------------
-# Weight
-#-----------------------------
-datasets <- c(datasets,
-              list('weight.M3'=read.table('M3.weight.tsv',
-                                          header=TRUE,
-                                          sep='\t',
-                                          fill=TRUE,
-                                          stringsAsFactors=FALSE)),
-              list('weight.M4'=read.table('M4.weight.tsv',
-                                          header=TRUE,
-                                          sep='\t',
-                                          fill=TRUE,
-                                          stringsAsFactors=FALSE))
-)
-
-#-----------------------------
-# Height
-#-----------------------------
-# M3
-datasets <- c(datasets,
-              list('height.M3'=read.table('M3.height.tsv',
-                                          header=TRUE,
-                                          sep='\t',
-                                          fill=TRUE,
-                                          stringsAsFactors=FALSE))
-)
-
-# M4
-heights <- read.table('M4.tsv', header=T, sep='\t',fill=T,stringsAsFactors = F)
-heights <- heights[c(which(names(heights)=='ID'), which(names(heights)=='height'))]
-heights$height <- as.numeric(heights$height)
-heights <- na.omit(heights)
-heights <- heights[order(heights$ID),]
-
-datasets <- c(datasets, list('height.M4'=heights))
-
-rm(heights)
 
 #-----------------------------
 # Heading
 #-----------------------------
-for (generation in c('M3','M4'))
-{
+for (generation in generations) {
   
-  headings <- read.table(paste(generation,'.tsv',sep = ''), header=T, sep='\t',fill=T,stringsAsFactors = F)
+  DF <- read.table(paste0(generation,"_germination_heading.tsv"),
+                         header=TRUE,
+                         sep="\t",
+                         fill=TRUE,
+                         stringsAsFactors=FALSE) %>%
+    dplyr::select(ID, heading) %>%
+    na.omit()
   
-  headings <- headings[c(which(names(headings)=='ID'),which(names(headings)=='heading'))]
-  headings$heading <- as.numeric(headings$heading)
-  headings <- na.omit(headings)
-  headings <- headings[order(headings$ID),]
-  
-  headings <- list(headings)
-  names(headings) <- paste('heading', generation, sep='.')
-  
-  datasets <- c(datasets,headings)
+  datasets[[paste("heading", generation, sep=".")]] <- DF
   
 }
 
-rm(headings)
+#-----------------------------
+# Plant height and total seed weight
+#-----------------------------
+for (trait in c("height", "weight")) {
+  
+  for (generation in generations) {
+    
+    DF <- read.csv(paste0(generation, "_", trait, ".csv"),
+                   header=TRUE,
+                   stringsAsFactors=FALSE) %>%
+      na.omit()
+    
+    DF <- DF[DF[, trait] > 0, ]
+    
+    datasets[[paste(trait, generation, sep=".")]] <- DF
+    
+  }
+  
+}
 
 #-----------------------------
-# Table
+# Table layout
 #-----------------------------
-for (generation in c('M3','M4'))
-{
-  DF <- data.frame()
-  tables <- c('1a','1b','2a','2b','3a','3b','4a','4b')
+for (generation in generations) {
   
-  for (table in tables)
-  {
-    tmp <- read.table(paste0(generation,'.table.', table, '.tsv'),
+  DF <- data.frame()
+  
+  for (table in tables) {
+    
+    tmp <- read.table(paste0(layout_dir, generation,".table.", table, ".tsv"),
                       header=FALSE,
-                      sep='\t',
+                      sep="\t",
                       fill=TRUE,
                       stringsAsFactors=FALSE)
     
@@ -173,10 +141,10 @@ for (generation in c('M3','M4'))
       for (x in 1:ncol(tmp)) {
         
         DF <- rbind(DF,
-                    data.frame('ID'=tmp[y, x],
-                               'table'=table,
-                               'x'=x,
-                               'y'=y,
+                    data.frame("ID"=tmp[y, x],
+                               "table"=table,
+                               "x"=x,
+                               "y"=y,
                                stringsAsFactors=FALSE))
         
       }
@@ -185,14 +153,13 @@ for (generation in c('M3','M4'))
     
   }
   
-  table <- list(DF)
-  names(table) <- paste('table', generation, sep='.')
-  datasets <- c(datasets, table)
+  datasets[[paste("table", generation, sep=".")]] <- DF
   
 }
-rm(table)
 
 #-----------------------------
 # Output
 #-----------------------------
 saveRDS(datasets, output_file)
+
+write.xlsx(datasets, sub("rds$", "xlsx", output_file))

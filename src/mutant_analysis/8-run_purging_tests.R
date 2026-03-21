@@ -36,8 +36,6 @@ type_names <- c(
   "noncoding"="Non-coding variants"
 )
 
-related_lines <- read.csv("Related_M2_lines.csv", header=FALSE)$V1
-
 # Output
 output_dir <- "depletion_tests/"
 dir.create(output_dir, showWarnings=FALSE)
