@@ -9,30 +9,25 @@
 setwd("/home/ramstein/sieve/WP0/DATA")
 
 # Input
-VCF_file <- "genotypes/snps.combined.vcf.gz"
 GDS_file <- "genotypes/snps.combined.gds"
 
 QC_file <- "QC.rds"
 
 snpInfo_file <- "annot.filtered.rds"
-GQ_file <- "genotypes/snps.combined.info.M2_heterozygotes.rds"
+GQ_file <- "genotypes/snps.combined.M2_heterozygotes.rds"
 
 annot_file <- "vep.rds"
 
-centromere_locations <- c(
-  "Bd1"=37550000,
-  "Bd2"=29150000,
-  "Bd3"=25200000,
-  "Bd4"=20730000,
-  "Bd5"=7440000
-)
-
 # Filtering data
 GQ_threshold <- 20
+DP_threshold <- 6
 
 # Output
 output_dir <- "depletion_tests/"
 dir.create(output_dir, showWarnings=FALSE)
+
+load_file <- paste0(output_dir, "arm_loads.rds")
+
 depletion_file <- paste0(output_dir, "D.rds")
 
 #-------------------------------------------------
@@ -49,6 +44,16 @@ library(SNPRelate)
 
 library(stringr)
 
+centromere_locations <- c(
+  "Bd1"=37550000,
+  "Bd2"=29150000,
+  "Bd3"=25200000,
+  "Bd4"=20730000,
+  "Bd5"=7440000
+)
+
+HOM <- c("0/0", "0|0", "1/1", "1|1")
+
 #-------------------------------------------------
 # Data
 #-------------------------------------------------
@@ -56,19 +61,19 @@ library(stringr)
 annot <- readRDS(annot_file)
 snps <- unique(annot$snp.id)
 
-# GDS file
-if (! file.exists(GDS_file)) {
-  
-  snpgdsVCF2GDS(VCF_file, GDS_file)
-  
-}
-
+# Genotypic data
 geno <- snpgdsOpen(GDS_file)
+
+existing_samples <- snpgdsSummary(geno)$sample.id
 
 # Subsets of samples
 QC <- readRDS(QC_file)
 
-M2_samples <- QC$line[QC$selected & is.finite(QC$m_M5)]
+selected_lines <- QC$line[QC$selected]
+M2_exists <- selected_lines %in% existing_samples
+M5_exists <- paste0("M5_", selected_lines) %in% existing_samples
+
+M2_samples <- selected_lines[M2_exists & M5_exists]
 M5_samples <- paste0("M5_", M2_samples)
 all_samples <- c(M2_samples, M5_samples)
 
@@ -99,52 +104,47 @@ rm(M5_list)
 gc()
 
 # SNP information
-stopifnot(all(rownames(M2) == rownames(M5)) & all(colnames(M2) == colnames(M5)))
-
-snp_info <- snpgdsSNPList(geno) %>%
+snp_list <- snpgdsSNPList(geno) %>%
   dplyr::mutate(snp.id=as.character(snp.id))
 
-snp_info <- snp_info[match(colnames(M2), snp_info$snp.id), ]
+snp_list <- snp_list[match(colnames(M2), snp_list$snp.id), ]
 
 snpgdsClose(geno)
+
+stopifnot(identical(rownames(M2), rownames(M5)),
+          identical(colnames(M2), colnames(M5)),
+          identical(snp_list$snp.id, colnames(M2)))
 
 #-------------------------------------------------
 # Data about fixation of heterozygotes
 #-------------------------------------------------
 # Purging information at heterozygous singletons
-is_heterozygous <- M2 == 1
+is_heterozygous <- !is.na(M2) & M2 == 1
 i <- row(M2)[is_heterozygous]
 j <- col(M2)[is_heterozygous]
 
 D <- data.frame(
   id=rownames(M2)[i],
   snp.id=colnames(M2)[j],
-  chromosome=snp_info$chromosome[j],
-  position=snp_info$position[j],
-  allele=snp_info$allele[j],
+  chromosome=snp_list$chromosome[j],
+  position=snp_list$position[j],
+  allele=snp_list$allele[j],
   M2=M2[is_heterozygous],
   M5=M5[is_heterozygous]
 ) %>% 
   dplyr::mutate(snp_name=paste0(chromosome, "_", position),
                 treatment=substr(id, 1, 1),
                 GC_transition=allele %in% c("C/T", "G/A")) %>% 
-  dplyr::filter(treatment != "C" & M5 != 1 & GC_transition) %>%
-  dplyr::mutate(ALT_fixed=(M5 == 2))
-
-# GQ at heterozygotes
-snp_info <- readRDS(snpInfo_file)
-
-GQ <- readRDS(GQ_file) %>% 
-  dplyr::mutate(snp_name=paste0(chromosome, "_", position)) %>% 
-  dplyr::filter(M2.GQ >= .GlobalEnv$GQ_threshold,
-                M5.GQ >= .GlobalEnv$GQ_threshold,
-                snp_name %in% .GlobalEnv$snp_info$snp_name)
-
-D <- merge(D, GQ, by=c("chromosome", "position", "snp_name", "id"))
+  dplyr::filter(treatment != "C") %>%
+  dplyr::mutate(ALT_fixed=dplyr::case_when(M5 == 2 ~ TRUE,
+                                           M5 == 0 ~ FALSE,
+                                           TRUE    ~ NA))
 
 # Chromosome arm loads
 D$arm <- NA
 D$distance_to_centromere <- NA
+
+stopifnot(all(unique(D$chromosome) %in% names(centromere_locations)))
 
 for (chromosome in unique(D$chromosome)) {
   
@@ -169,5 +169,21 @@ load_DF <- with(D, table(arm, id)) %>%
 
 D <- merge(D, load_DF, by=c("arm", "id"))
 
+# Genotypes at M5
+filtered_snp_info <- readRDS(snpInfo_file)
+
+GQ <- readRDS(GQ_file) %>% 
+  dplyr::mutate(snp_name=paste0(chromosome, "_", position)) %>% 
+  dplyr::filter(GT.M5 %in% .GlobalEnv$HOM,
+                GQ.M5 >= .GlobalEnv$GQ_threshold,
+                DP.M5 >= .GlobalEnv$DP_threshold, 
+                snp_name %in% .GlobalEnv$filtered_snp_info$snp_name)
+
+D <- merge(D, GQ, by=c("chromosome", "position", "snp_name", "id"))
+
+stopifnot(!anyNA(D$ALT_fixed), all(D$M5 %in% c(0, 2)))
+
 # Output
+saveRDS(load_DF, load_file)
+
 saveRDS(D, depletion_file)

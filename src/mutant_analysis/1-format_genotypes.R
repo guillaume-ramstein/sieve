@@ -1,5 +1,5 @@
-# Burden tests
-# Objective: Test the effect of prioritized variants
+# Format genotypes
+# Objective: Format VCF data into GDS and RDS files
 # Created by: Guillaume Ramstein (ramstein@qgg.au.dk)
 # Created on: 7/19/2024
 
@@ -8,17 +8,19 @@
 #--------------------------------------------------------
 setwd("/home/ramstein/sieve/WP0/DATA/genotypes/")
 
+prefix <- "snps.combined"
+
 # Input
-vcf_file <- "snps.combined.vcf.gz"
-GDS_file <- "snps.combined.gds"
+vcf_file <- paste0(prefix, ".vcf.gz")
+gds_file <- paste0(prefix, ".gds")
 
 # Output
-vcfR_file <- "snps.combined.vcfR.rds"
-output_file <- "snps.combined.info.rds"
+vcfR_file <- paste0(prefix, ".vcfR.rds")
+output_file <- paste0(prefix, ".info.rds")
 
-variant_file <- "snps.combined.info.M2_variants.rds"
-singleton_file <- "snps.combined.info.M2_singletons.rds"
-het_file <- "snps.combined.info.M2_heterozygotes.rds"
+variant_file <- paste0(prefix, ".info.M2_variants.rds")
+singleton_file <- paste0(prefix, ".info.M2_singletons.rds")
+het_file <- paste0(prefix, ".M2_heterozygotes.rds")
 
 #--------------------------------------------------------
 # Functions
@@ -31,6 +33,10 @@ library(scales)
 library(reshape2)
 library(vcfR)
 library(SNPRelate)
+
+HOM_REF <- c("0/0", "0|0")
+HET     <- c("0/1", "0|1", "1/0", "1|0")
+HOM_ALT <- c("1/1", "1|1")
 
 #--------------------------------------------------------
 # Data
@@ -78,9 +84,9 @@ if (! file.exists(output_file)) {
 }
 
 # GDS file
-if (! file.exists(GDS_file)) {
+if (! file.exists(gds_file)) {
   
-  snpgdsVCF2GDS(vcf_file, GDS_file)
+  snpgdsVCF2GDS(vcf_file, gds_file)
   
 } 
 
@@ -90,7 +96,7 @@ if (! file.exists(GDS_file)) {
 out$case <- with(out, paste(chromosome, position, id, sep="_"))
 
 # Allele frequency information
-geno <- snpgdsOpen(GDS_file)
+geno <- snpgdsOpen(gds_file)
 
 M2_samples <- snpgdsSummary(geno)$sample.id %>%
   str_subset("^M5_", negate=TRUE)
@@ -98,18 +104,20 @@ M2_samples <- snpgdsSummary(geno)$sample.id %>%
 annot <- snpgdsSNPList(geno, sample.id=M2_samples) %>%
   dplyr::mutate(snp_name=paste(chromosome, position, sep="_"))
 
-ALT_variants <- annot$snp_name[annot$afreq > 0.5]
-REF_variants <- annot$snp_name[annot$afreq <= 0.5]
+ALT_variants <- annot$snp_name[which(annot$afreq > 0.5)]
+REF_variants <- annot$snp_name[which(annot$afreq <= 0.5)]
 
 snpgdsClose(geno)
 
 # Only variants at M2
+CALLED <- function(gt) !is.na(gt) & !gt %in% c("./.", ".|.", ".", "")
+
 ALT_cases <- with(out[out$snp_name %in% ALT_variants, ],
-                  case[generation == "M2" & (! GT %in% c("0/0", "0|0"))]) %>%
+                  case[generation == "M2" & CALLED(GT) & (! GT %in% HOM_REF)]) %>%
   unique()
 
 REF_cases <- with(out[out$snp_name %in% REF_variants, ],
-                  case[generation == "M2" & (! GT %in% c("1/1", "1|1"))]) %>%
+                  case[generation == "M2" & CALLED(GT) & (! GT %in% HOM_ALT)]) %>%
   unique()
 
 out <- out[out$case %in% c(ALT_cases, REF_cases), ] %>%
@@ -129,18 +137,15 @@ saveRDS(out, singleton_file)
 
 # Only heterozygotes at M2
 het_cases <- with(out,
-                  case[generation == "M2" & GT %in% c("0/1", "0|1", "1/0", "1|0")]) %>%
+                  case[generation == "M2" & GT %in% HET]) %>%
   unique()
 
 out <- out[out$case %in% het_cases, ]
 gc()
 
-GT <- dcast(out, chromosome + position + id ~ generation, value.var="GT")
-GQ <- dcast(out, chromosome + position + id ~ generation, value.var="GQ")
-
-het <- merge(GT,
-             GQ,
-             by=c("chromosome", "position", "id"),
-             suffixes=c(".GT", ".GQ"))
+het <- data.table::setDT(out) %>%
+  data.table::dcast(snp_name + chromosome + position + REF + ALT + id ~ generation, 
+                    value.var=c("GT", "GQ", "DP", "AD"), sep=".") %>%
+  as.data.frame()
 
 saveRDS(het, het_file)

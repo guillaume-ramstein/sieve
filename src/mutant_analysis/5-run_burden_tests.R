@@ -16,7 +16,11 @@ if (Sys.info()["user"] == "au686885") {
 QC_file <- "QC.rds"
 
 GDS_file <- "genotypes/snps.combined.gds"
+
 load_file <- "burden_tests/B.rds"
+indels_file <- "burden_tests/indels.B.rds"
+
+missingness_ceiling <- 0.05
 
 phenotype_file <- "phenotypes/phenotypes.rds"
 traits <- c("heading", "height", "weight", "germinations")
@@ -28,7 +32,7 @@ vep_variables <- c("sift", "esm", "plantcad", "a2z", "phytoexpr")
 include_GRM <- TRUE
 n_perm <- 100
 
-# Graphics
+# Output
 output_dir <- "burden_tests/"
 dir.create(output_dir, showWarnings=FALSE)
 
@@ -89,12 +93,22 @@ for (germination_traits in c("germinations.M3", "germinations.M4")) {
 QC <- readRDS(QC_file)
 included_lines <- QC$line[QC$selected]
 
-B <- readRDS(load_file)
+# B <- readRDS(load_file)
+# 
+# total_load <- B[["total"]] %>%
+#   dplyr::mutate(treatment=substr(id, 1, 1)) %>%
+#   dplyr::rename(homs_total=homs,
+#                 hets_total=hets) %>%
+#   dplyr::filter(id %in% .GlobalEnv$included_lines)
 
-total_load <- B[["total"]] %>%
+B <- readRDS(load_file)
+B_indels <- readRDS(indels_file)
+
+total_load <- merge(B[["total"]],
+                    B_indels[["total"]],
+                    by="id",
+                    suffixes = c("_total.snps", "_total.indels")) %>%
   dplyr::mutate(treatment=substr(id, 1, 1)) %>%
-  dplyr::rename(homs_total=homs,
-                hets_total=hets) %>%
   dplyr::filter(id %in% .GlobalEnv$included_lines)
 
 # SNP annotation
@@ -107,6 +121,7 @@ if (! file.exists(GRM_file)) {
   
   GRM_list <- snpgdsGRM(geno,
                         method="EIGMIX",
+                        missing.rate=missingness_ceiling,
                         sample.id=included_lines,
                         autosome.only=FALSE,
                         with.id=TRUE)
@@ -186,7 +201,9 @@ for (trait in traits) {
   
   y <- DF.phenotype[, "phenotype"]
   
-  Cofactor <- model.matrix(~ homs_total + hets_total + treatment +
+  Cofactor <- model.matrix(~ homs_total.snps + hets_total.snps +
+                             homs_total.indels + hets_total.indels +
+                             treatment +
                              generation + generation:table,
                            data=DF.phenotype)
   

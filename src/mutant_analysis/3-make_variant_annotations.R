@@ -1,5 +1,5 @@
 # Make variant annotations
-# Objective: Process GDS file to make variant annotations and compute fitness loads
+# Objective: Annotate SNPs by gene feature and variant scores
 # Created by: Guillaume Ramstein (ramstein@qgg.au.dk)
 # Created on: 7/18/2024
 
@@ -24,7 +24,7 @@ selected_scores <- list(
   "proximal"=c("phytoexpr", "a2z", "plantcad")
 )
 
-transcript_file <- "BdistachyonBd21_3_537_v1.2.protein_primaryTranscriptOnly.tsv"
+transcript_file <- "gene_annotations/BdistachyonBd21_3_537_v1.2.protein_primaryTranscriptOnly.fa.gz"
 gff_file <- "gene_annotations/BdistachyonBd21_3_537_v1.2.gene.gff3.gz"
 
 # Parameters
@@ -70,11 +70,10 @@ SNP_annot <- readRDS(annot_file)
 # Gene annotations
 #-------------------------------------------------
 # Primary transcripts
-primary_transcripts <- read.table(transcript_file,
-                                  header=TRUE,
-                                  sep='\t',
-                                  fill=TRUE,
-                                  stringsAsFactors=FALSE)$transcript
+primary_transcripts <- readLines(transcript_file, warn=FALSE) %>%
+  grep("^>", ., value=TRUE) %>%
+  str_match("(?:^|\\s)transcript=(\\S+)") %>%
+  .[, 2]
 
 # Transcript regions
 gff <- rtracklayer::import(gff_file)
@@ -155,7 +154,10 @@ plantcad <- as.data.frame(fread(score_files["plantcad"])) %>%
 a2z <- as.data.frame(fread(score_files["a2z"])) %>%
   dplyr::mutate(a2z=log(alt.ocr/ref.ocr))
 
-a2z_info <- do.call(rbind, strsplit(a2z$variant, "[:/]"))
+parts <- strsplit(a2z$variant, "[:/]")
+stopifnot(all(lengths(parts) == 4))
+a2z_info <- do.call(rbind, parts)
+
 a2z$chromosome <- a2z_info[, 1]
 a2z$position <- as.integer(a2z_info[, 2])
 a2z$REF <-  a2z_info[, 3]
@@ -175,6 +177,8 @@ phytoexpr.full <- fread(score_files["phytoexpr"]) %>%
 phytoexpr.ref <- dplyr::filter(phytoexpr.full, is.na(position)) %>%
   dplyr::select(transcript, score) %>%
   dplyr::rename(score.ref=score)
+
+stopifnot(!any(duplicated(phytoexpr.ref$transcript)))
 
 phytoexpr.alt <- dplyr::filter(phytoexpr.full, !is.na(position)) %>%
   dplyr::select(chromosome, position, REF, ALT, transcript, score) %>%
